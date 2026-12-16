@@ -2,15 +2,12 @@
 
 VoiceControl is a Linux desktop app for controlling Voicemod, playing soundboard clips, and saving the last few seconds of audio from your speakers or headphones. Local playlists and clip recording work without a Voicemod connection.
 
-<<<<<<< HEAD
 [![Voices tab with the Voicemod voice catalog and voice settings sidebar](Images/image_of_vc.png)](Images/image_of_vc.png)
 
 | Soundboard | Clip settings |
 | --- | --- |
 | [![Soundboard showing the Clips library and playlist controls](Images/image.png)](Images/image.png) | [![Clip settings showing the audio buffer, save location, and shortcuts](Images/image_of_settings.png)](Images/image_of_settings.png) |
 
-=======
->>>>>>> origin/main
 ## Features
 
 - Search and switch Voicemod voices, adjust the settings available for each voice, and restore your chosen voice and settings on reconnect.
