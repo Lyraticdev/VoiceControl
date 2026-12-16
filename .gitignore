@@ -3,3 +3,13 @@ Secret.env
 .env.*
 __pycache__/
 *.pyc
+
+# AppImage build tools and output
+*.AppImage
+/packaging/linuxdeploy
+/packaging/appimagetool
+/packaging/VoiceControl.AppDir/.DirIcon
+/packaging/VoiceControl.AppDir/usr/
+/squashfs-root/
+rebuild.sh
+packaging/build-appimage.sh

@@ -1,6 +1,6 @@
+import ast
 import sys
 from pathlib import Path
-from runpy import run_path
 
 import gi
 
@@ -42,13 +42,41 @@ def records(items):
                 yield {key.lower(): value for key, value in item.items()}
 
 
+def legacy_api_key():
+    path = Path(__file__).with_name("Secret.env")
+    try:
+        statements = ast.parse(path.read_bytes()).body
+    except (OSError, SyntaxError, ValueError):
+        return ""
+    for statement in reversed(statements):
+        if isinstance(statement, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == "API_KEY"
+            for target in statement.targets
+        ):
+            value = statement.value
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                return value.value.strip()
+            break
+    return ""
+
+
+def write_private_setting(path, value, flags=Gio.FileCreateFlags.NONE):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    file = Gio.File.new_for_path(str(path))
+    data = (value + "\n").encode("utf-8")
+    file.replace_contents(data, None, False, flags | Gio.FileCreateFlags.PRIVATE, None)
+
+
 class VoiceControlWindow(Adw.ApplicationWindow):
     def __init__(self, application):
         super().__init__(application=application, title="VoiceControl")
         self.set_default_size(900, 730)
         self.client = VoicemodClient(self.connection_changed, self.handle_event)
-        self.endpoint_file = Path(GLib.get_user_config_dir()) / "voicecontrol" / "websocket-url"
+        config_dir = Path(GLib.get_user_config_dir()) / "voicecontrol"
+        self.endpoint_file = config_dir / "websocket-url"
+        self.api_key_file = config_dir / "api-key"
         self.saved_endpoint = self.load_endpoint()
+        self.saved_api_key = ""
         self.artwork_loader = ArtworkLoader(self.client)
         self.favorites = Favorites()
         self.favorite_menu = FavoriteMenu(self.toggle_favorite)
@@ -123,13 +151,7 @@ class VoiceControlWindow(Adw.ApplicationWindow):
         if self.local_soundboards.load_failed:
             self.show_toast("Could not read your local soundboards.")
 
-        try:
-            key = run_path(str(Path(__file__).with_name("Secret.env"))).get("API_KEY")
-        except (OSError, SyntaxError, NameError):
-            key = None
-        if isinstance(key, str):
-            self.key.set_text(key.strip())
-        self.connect_to_voicemod()
+        self.restore_connection()
 
     def build_soundboard(self):
         soundboard = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -316,13 +338,22 @@ class VoiceControlWindow(Adw.ApplicationWindow):
             controls.add(row)
         return controls
 
+    def restore_connection(self):
+        try:
+            self.saved_api_key = self.api_key_file.read_text(encoding="utf-8").strip()
+        except FileNotFoundError:
+            self.key.set_text(legacy_api_key())
+        except (OSError, ValueError):
+            self.show_toast("Could not read the saved Control API key.")
+        else:
+            self.key.set_text(self.saved_api_key)
+        self.connect_to_voicemod()
+
     def connect_to_voicemod(self, _widget=None):
         key = self.key.get_text().strip()
         if not key:
             self.client.stop()
-            self.connection_changed(
-                False, "Set API_KEY in Secret.env or enter your Control API key."
-            )
+            self.connection_changed(False, "Enter your Control API key to connect.")
             return
         endpoint = self.endpoint.get_text().strip()
         try:
@@ -332,6 +363,7 @@ class VoiceControlWindow(Adw.ApplicationWindow):
             self.endpoint.grab_focus()
         else:
             self.save_endpoint(endpoint)
+            self.save_api_key(key)
 
     def load_endpoint(self):
         try:
@@ -345,14 +377,21 @@ class VoiceControlWindow(Adw.ApplicationWindow):
         if endpoint == self.saved_endpoint:
             return
         try:
-            self.endpoint_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            file = Gio.File.new_for_path(str(self.endpoint_file))
-            data = (endpoint + "\n").encode("utf-8")
-            file.replace_contents(data, None, False, Gio.FileCreateFlags.PRIVATE, None)
+            write_private_setting(self.endpoint_file, endpoint)
         except (OSError, GLib.Error):
             self.show_toast("Could not save the WebSocket URL.")
         else:
             self.saved_endpoint = endpoint
+
+    def save_api_key(self, key):
+        if key == self.saved_api_key:
+            return
+        try:
+            write_private_setting(self.api_key_file, key, Gio.FileCreateFlags.REPLACE_DESTINATION)
+        except (OSError, GLib.Error):
+            self.show_toast("Could not save the Control API key.")
+        else:
+            self.saved_api_key = key
 
     def disconnect_from_voicemod(self, _button):
         self.client.stop()
