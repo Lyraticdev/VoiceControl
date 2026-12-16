@@ -47,22 +47,6 @@ Open a terminal in the project folder and run
 python3 main.py
 ```
 
-### Build the AppImage
-
-The build scripts expect x86-64 Fedora with Python 3.14 and the dependencies listed under **Run from source**. Install PyCairo with `sudo dnf install python3-cairo`.
-
-1. Download the x86-64 builds of `linuxdeploy` and `appimagetool` and save them as `packaging/linuxdeploy` and `packaging/appimagetool`. [linuxdeploy releases](https://github.com/linuxdeploy/linuxdeploy/releases) · [appimagetool releases](https://github.com/AppImage/appimagetool/releases)
-2. Run these commands from the project folder.
-
-   ```sh
-   chmod +x packaging/linuxdeploy packaging/appimagetool
-   ./rebuild.sh
-   ```
-
-`appimagetool` downloads the x86-64 runtime during the build. If FUSE is unavailable, run `APPIMAGE_EXTRACT_AND_RUN=1 ./rebuild.sh` so the build tools can run in extraction mode. [AppImage FUSE guide](https://docs.appimage.org/user-guide/troubleshooting/fuse.html#fallback-if-fuse-can-t-be-made-working)
-
-The build writes `VoiceControl-x86_64.AppImage` in the project folder. Git ignores the downloaded tools, the generated AppDir contents, the finished AppImage, and the `squashfs-root/` extraction directory.
-
 ## Connect to Voicemod
 
 1. Start the Voicemod desktop app and make sure its Control API is reachable from your Linux machine. Request a Control API key if you need one. [Voicemod Control API setup guide](https://control-api.voicemod.net/getting-started/)
