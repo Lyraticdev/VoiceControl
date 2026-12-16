@@ -64,3 +64,6 @@ For local soundboard audio to reach a voice chat app, your Linux audio setup nee
 3. To find a recording, choose **Clips** from the **Soundboard** dropdown. Right-click a clip and choose **Edit** to trim it or change its effects. Use **Preview**, then **Save** or **Save a Copy**. To add the newest recording to a playlist, use **Add last clip to board** in **Settings → Clips**.
 
 You can also save a clip from the project folder with `python3 main.py --clip` while VoiceControl is running and buffering audio.
+
+### Support me
+If this mini project helped you, you can star the repo or buy me a coffee at ko-fi.com/fatal152
