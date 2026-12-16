@@ -1,2 +1,60 @@
 # VoiceControl
-Voicemod on a vm on fedora got too laggy so i made a gtk 4.0 client to control via a Voicemod api key
+
+VoiceControl is a Linux desktop app for controlling Voicemod, playing soundboard clips, and saving the last few seconds of audio from your speakers or headphones. Local playlists and clip recording work without a Voicemod connection.
+
+## Features
+
+- Search and switch Voicemod voices, adjust the settings available for each voice, and restore your chosen voice and settings on reconnect.
+- Toggle the voice changer, **Hear myself**, and background effects from the main window.
+- Play sounds from Voicemod soundboards or create local playlists with WAV, MP3, FLAC, and OGG files.
+- Favorite voices, sounds, and soundboards, then filter and sort them in the **Favorites** tab.
+- Save the most recent 1–100 seconds of Linux playback as a WAV clip. Trim it, change its volume or speed, add reverb, and preview it before saving.
+- Adjust Voicemod monitoring and virtual mic levels in **Settings → Audio**. Set the virtual mic gain for individual local sounds from their right-click menus.
+
+## Install and run
+
+VoiceControl uses Python 3 with PyGObject, GTK 4, libadwaita 1.5 or newer, and libsoup 3. The local audio features use a PulseAudio-compatible audio server (such as PipeWire with `pipewire-pulse`) and the `pactl`, `paplay`, and `parec` commands. FFmpeg provides `ffmpeg` and `ffprobe` for clip editing and receiver gain.
+
+On Fedora, install the dependencies with
+
+```sh
+sudo dnf install python3 python3-gobject gtk4 libadwaita libsoup3 pulseaudio-utils ffmpeg-free
+```
+
+Open a terminal in the project folder and run
+
+```sh
+python3 main.py
+```
+
+## Connect to Voicemod
+
+1. Start the Voicemod desktop app and make sure its Control API is reachable from your Linux machine. Request a Control API key if you need one. [Voicemod Control API setup guide](https://control-api.voicemod.net/getting-started/)
+2. In VoiceControl, open **Connection settings** and check the **WebSocket URL**. If needed, enter the address for your setup, such as `ws://voicemod-host:59129/v1` with your host and port.
+3. Enter your **Control API key** and click **Connect**. The status reads **Connected to Voicemod** once the connection is ready.
+
+VoiceControl remembers the last valid WebSocket URL you used to connect and fills it in the next time you launch the app.
+
+To load your key automatically on startup, create `Secret.env` next to `main.py` with this Python assignment. The file is listed in `.gitignore`.
+
+```python
+API_KEY = "your-control-api-key"
+```
+
+## How to use
+
+### Voices, soundboards, and favorites
+
+- In **Voices**, search for a preset and click it to select it. Turn on **Voice changer** to apply the effect. Use the **Voice settings** sidebar to adjust the available controls, and enable **Restore voice on connect** under **Settings → Voice** to reuse your saved preset and settings.
+- In **Soundboard**, choose a board from the dropdown and click a sound to play it. Use **Stop sounds** to stop playback. To build a local playlist, click **New playlist**, then **Add local audio**.
+- Right-click a voice or sound and choose **Add to Favorites**. Use the star next to the soundboard dropdown to favorite a board.
+
+For local soundboard audio to reach a voice chat app, your Linux audio setup needs to route the `voicemod` sink to the `voicemod_mic` source. Select `voicemod_mic` as the microphone in the chat app, and keep your speakers or headphones selected as the default Linux output for monitoring.
+
+### Capture and edit clips
+
+1. Open **Settings → Clips**. Make sure **Buffer audio** is on, then set how many seconds to keep and where to save clips. The defaults are 30 seconds and a `VoiceControl Clips` folder inside your Music directory.
+2. Play some audio, then click **Save clip** or press **Ctrl+Shift+F9** while VoiceControl is focused. For a system-wide shortcut, click **Copy command** and assign it in your desktop keyboard settings. Keep VoiceControl open and buffering when you use the shortcut.
+3. To find a recording, choose **Clips** from the **Soundboard** dropdown. Right-click a clip and choose **Edit** to trim it or change its effects. Use **Preview**, then **Save** or **Save a Copy**. To add the newest recording to a playlist, use **Add last clip to board** in **Settings → Clips**.
+
+You can also save a clip from the project folder with `python3 main.py --clip` while VoiceControl is running and buffering audio.
