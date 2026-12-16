@@ -11,7 +11,7 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
 from artwork import Artwork, ArtworkLoader, image_url
-from audio_levels import AudioLevels
+from audio_levels import AudioLevels, ClipRouting
 from catalog_grid import CatalogGrid, Tile, install_grid_style
 from clip_editor import ClipEditor, recorded_clips
 from clip_panel import ClipPanel
@@ -81,7 +81,8 @@ class VoiceControlWindow(Adw.ApplicationWindow):
         self.favorites = Favorites()
         self.favorite_menu = FavoriteMenu(self.toggle_favorite)
         self.local_soundboards = LocalSoundboards()
-        self.local_player = LocalPlayer(self.show_toast)
+        self.clip_routing = ClipRouting()
+        self.local_player = LocalPlayer(self.show_toast, self.clip_routing)
         self.local_clip_paths = {}
         self.recording_paths = []
         self.clip_monitor = None
@@ -109,7 +110,7 @@ class VoiceControlWindow(Adw.ApplicationWindow):
         layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         header = Adw.HeaderBar()
         layout.append(header)
-        self.audio_levels = AudioLevels()
+        self.audio_levels = AudioLevels(self.clip_routing, self.show_toast)
         settings_button = Gtk.Button(icon_name="emblem-system-symbolic", tooltip_text="Settings")
         settings_button.connect("clicked", lambda _button: self.settings.present(self))
         header.pack_end(settings_button)
@@ -761,7 +762,9 @@ class VoiceControlWindow(Adw.ApplicationWindow):
             (tile.item_id, tile.title) for tile in self.board_tiles.values()
             if tile.item_id != CLIPS_BOARD_ID
         ]
-        self.clip_editor = ClipEditor(path, self.local_soundboards, boards, self.on_clip_edited)
+        self.clip_editor = ClipEditor(
+            path, self.local_soundboards, boards, self.clip_routing, self.on_clip_edited,
+        )
         self.clip_editor.connect("closed", self.on_clip_editor_closed)
         self.clip_editor.present(self)
 
@@ -785,7 +788,7 @@ class VoiceControlWindow(Adw.ApplicationWindow):
 
     def show_receiver_gain(self, path):
         dialog = Adw.AlertDialog.new(
-            "Receiver gain", "Set the gain for this clip’s virtual mic copy. Headphones use For me."
+            "Receiver gain", "Set the gain for the copy of this clip sent to your chat output."
         )
         controls = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
         gain = Gtk.SpinButton.new_with_range(100, MAX_RECEIVER_GAIN, 1)

@@ -60,7 +60,7 @@ def copy_destination(folder, title):
 
 
 class ClipEditor(Adw.Dialog):
-    def __init__(self, path, library, boards, on_change):
+    def __init__(self, path, library, boards, routing, on_change):
         super().__init__(content_width=560, content_height=560)
         self.path = path
         self.library = library
@@ -68,7 +68,7 @@ class ClipEditor(Adw.Dialog):
         self.on_change = on_change
         self.ffmpeg = shutil.which("ffmpeg")
         self.ffprobe = shutil.which("ffprobe")
-        self.player = LocalPlayer(self.set_message)
+        self.player = LocalPlayer(self.set_message, routing)
         self.duration = None
         self.preview_path = None
         self.job = None
@@ -265,7 +265,7 @@ class ClipEditor(Adw.Dialog):
                 self.preview_path = temporary
                 if self.player.play(temporary, headphones_only=True):
                     self.stop_button.set_sensitive(True)
-                    self.set_message("Previewing in headphones")
+                    self.set_message("Previewing on your listening output")
                 return
             if mode == "save":
                 audio = temporary.replace(self.library.edits_dir / f"{uuid4().hex}.wav")

@@ -6,10 +6,16 @@ from uuid import uuid4
 
 from gi.repository import Gio, GLib
 
-from audio_levels import MAX_VOLUME_PERCENT, MONITOR_STREAM_NAME, NORMAL_VOLUME, run_pactl
+from audio_levels import (
+    DEFAULT_RECEIVER,
+    MAX_VOLUME_PERCENT,
+    MONITOR_STREAM_NAME,
+    NORMAL_VOLUME,
+    pactl_records,
+    run_pactl,
+)
 
 
-VOICE_SINK = "voicemod"
 MAX_RECEIVER_GAIN = 500
 RECEIVER_PEAK_LIMIT = 0.5
 ROUTING_TTL = GLib.USEC_PER_SEC
@@ -145,18 +151,21 @@ class LocalSoundboards:
 
 
 class LocalPlayer:
-    def __init__(self, notify):
+    def __init__(self, notify, routing):
         self.binary = shutil.which("paplay")
         self.decoder = shutil.which("ffmpeg")
         self.mixer = shutil.which("pactl")
         self.notify = notify
+        self.routing = routing
         self.processes = set()
         self.decoders = set()
         self.generation = 0
         self.pending = []
+        self.receiver_sink = None
         self.monitor_sink = None
         self.monitor_volume = NORMAL_VOLUME
         self.routing_expires = 0
+        self.resolved_outputs = None
 
     def play(self, path, receiver_gain=100, headphones_only=False):
         if self.binary is None:
@@ -166,10 +175,14 @@ class LocalPlayer:
             self.notify("This local audio file is missing.")
             return False
         if self.mixer is None:
-            self.notify("Headphone playback requires pactl.")
-            return False if headphones_only else self.start_receiver(path, receiver_gain)
+            self.notify("Listening output selection requires pactl.")
+            receiver = self.routing.outputs["receiver"]
+            if headphones_only or receiver is None:
+                return False
+            return self.start_receiver(path, receiver, receiver_gain)
 
-        if GLib.get_monotonic_time() < self.routing_expires:
+        if (self.resolved_outputs == self.routing.outputs
+                and GLib.get_monotonic_time() < self.routing_expires):
             self.play_routed(path, receiver_gain, headphones_only)
         else:
             self.pending.append((path, receiver_gain, headphones_only))
@@ -185,53 +198,84 @@ class LocalPlayer:
         if generation != self.generation:
             return
         run_pactl(
-            self.mixer, ["--format=json", "list", "sink-inputs"],
-            lambda output: self.finish_routing(generation, default_output, output),
+            self.mixer, ["--format=json", "list", "sinks"],
+            lambda output: self.find_monitor_stream(generation, default_output, output),
         )
 
-    def finish_routing(self, generation, default_output, mixer_output):
+    def find_monitor_stream(self, generation, default_output, sinks_output):
         if generation != self.generation:
             return
-        output = (default_output or "").strip()
-        if mixer_output is not None:
-            try:
-                streams = json.loads(mixer_output)
-            except ValueError:
-                streams = []
-            for stream in streams if isinstance(streams, list) else []:
-                props = stream.get("properties", {})
-                if props.get("media.name") != MONITOR_STREAM_NAME:
-                    continue
-                channels = [channel["value"] for channel in stream.get("volume", {}).values()]
-                if channels:
-                    max_volume = NORMAL_VOLUME * MAX_VOLUME_PERCENT // 100
-                    self.monitor_volume = 0 if stream.get("mute") else min(max(channels), max_volume)
-                if not output or output == VOICE_SINK:
-                    output = props.get("target.object", "")
-                break
+        run_pactl(
+            self.mixer, ["--format=json", "list", "sink-inputs"],
+            lambda output: self.finish_routing(generation, default_output, sinks_output, output),
+        )
 
-        self.monitor_sink = None
-        if isinstance(output, str) and output and output != VOICE_SINK and not output.startswith("@"):
-            self.monitor_sink = output
-            self.routing_expires = GLib.get_monotonic_time() + ROUTING_TTL
+    def finish_routing(self, generation, default_output, sinks_output, mixer_output):
+        if generation != self.generation:
+            return
+        sinks = {
+            sink["name"]: sink.get("index") for sink in pactl_records(sinks_output) or []
+            if isinstance(sink.get("name"), str) and sink["name"]
+        }
+        outputs = self.routing.outputs
+        receiver = outputs["receiver"]
+        monitor = outputs["monitor"]
+        self.receiver_sink = receiver if receiver in sinks else None
+        self.monitor_volume = NORMAL_VOLUME
+        monitor_stream = next((
+            stream for stream in pactl_records(mixer_output) or []
+            if stream.get("properties", {}).get("media.name") == MONITOR_STREAM_NAME
+        ), None)
+        if monitor_stream is not None:
+            channels = [channel["value"] for channel in monitor_stream.get("volume", {}).values()]
+            if channels:
+                max_volume = NORMAL_VOLUME * MAX_VOLUME_PERCENT // 100
+                self.monitor_volume = 0 if monitor_stream.get("mute") else min(max(channels), max_volume)
+
+        if monitor is None:
+            monitor = (default_output or "").strip()
+            if monitor not in sinks or monitor in (receiver, DEFAULT_RECEIVER):
+                monitor = self.monitor_stream_sink(monitor_stream, sinks)
+            if monitor == DEFAULT_RECEIVER:
+                monitor = None
+        self.monitor_sink = monitor if monitor in sinks and monitor != receiver else None
+        self.resolved_outputs = outputs
+        self.routing_expires = GLib.get_monotonic_time() + ROUTING_TTL
         pending, self.pending = self.pending, []
         for path, receiver_gain, headphones_only in pending:
             self.play_routed(path, receiver_gain, headphones_only)
 
-    def play_routed(self, path, receiver_gain, headphones_only):
-        if not headphones_only:
-            self.start_receiver(path, receiver_gain)
-        if self.monitor_sink is not None:
-            self.start_stream(path, self.monitor_sink, "Local soundboard monitoring", self.monitor_volume)
-        else:
-            self.notify("Choose speakers or headphones as your Linux playback output.")
+    def monitor_stream_sink(self, stream, sinks):
+        if stream is None:
+            return None
+        index = stream.get("sink")
+        if index is not None:
+            for name, sink_index in sinks.items():
+                if index == sink_index:
+                    return name
+        target = stream.get("properties", {}).get("target.object")
+        return target if isinstance(target, str) else None
 
-    def start_receiver(self, path, gain):
+    def play_routed(self, path, receiver_gain, headphones_only):
+        if not headphones_only and self.receiver_sink is not None:
+            self.start_receiver(path, self.receiver_sink, receiver_gain)
+        if self.monitor_sink is not None:
+            self.start_stream(
+                path, self.monitor_sink, "Local soundboard monitoring", self.monitor_volume,
+                monitoring=True,
+            )
+            receiver = self.resolved_outputs["receiver"]
+            if not headphones_only and self.receiver_sink is None and receiver not in (None, DEFAULT_RECEIVER):
+                self.notify("The selected clip output is unavailable. Check Settings → Audio.")
+        else:
+            self.notify("Choose an available listening output in Settings → Audio.")
+
+    def start_receiver(self, path, sink, gain):
         if gain <= 100:
-            return self.start_stream(path, VOICE_SINK, "Local soundboard")
+            return self.start_stream(path, sink, "Local soundboard")
         if self.decoder is None:
             self.notify("Receiver gain requires FFmpeg.")
-            return self.start_stream(path, VOICE_SINK, "Local soundboard")
+            return self.start_stream(path, sink, "Local soundboard")
 
         command = [
             self.decoder, "-nostdin", "-loglevel", "error", "-i", str(path), "-map", "0:a:0",
@@ -247,7 +291,7 @@ class LocalPlayer:
         stream = decoder.get_stdout_pipe()
         try:
             started = self.start_stream(
-                path, VOICE_SINK, "Local soundboard receiver gain", NORMAL_VOLUME, stream
+                path, sink, "Local soundboard receiver gain", NORMAL_VOLUME, stream
             )
         finally:
             stream.close(None)
@@ -258,7 +302,7 @@ class LocalPlayer:
             decoder.force_exit()
         return started
 
-    def start_stream(self, path, sink, name, volume=None, stream=None):
+    def start_stream(self, path, sink, name, volume=None, stream=None, *, monitoring=False):
         command = [
             self.binary, f"--device={sink}", "--client-name=VoiceControl",
             f"--stream-name={name}", "--latency-msec=50", "--property=node.dont-fallback=true",
@@ -285,7 +329,7 @@ class LocalPlayer:
             self.notify("Could not start local playback.")
             return False
         self.processes.add(process)
-        process.wait_check_async(None, self.finished, sink)
+        process.wait_check_async(None, self.finished, monitoring)
         return True
 
     def decoder_finished(self, process, result):
@@ -297,7 +341,7 @@ class LocalPlayer:
             if active:
                 self.notify("Could not apply receiver gain to this clip.")
 
-    def finished(self, process, result, sink):
+    def finished(self, process, result, monitoring):
         active = process in self.processes
         self.processes.discard(process)
         try:
@@ -305,8 +349,8 @@ class LocalPlayer:
         except GLib.Error:
             if active:
                 message = (
-                    "Could not play through the voicemod sink." if sink == VOICE_SINK
-                    else "Could not play through your headphone output."
+                    "Could not play through the selected listening output." if monitoring
+                    else "Could not send the clip to the selected output."
                 )
                 self.notify(message)
 

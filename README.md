@@ -65,7 +65,11 @@ If your source checkout has a `Secret.env` with an `API_KEY = "..."` assignment,
 - In **Soundboard**, choose a board from the dropdown and click a sound to play it. Use **Stop sounds** to stop playback. To build a local playlist, click **New playlist**, then **Add local audio**.
 - Right-click a voice or sound and choose **Add to Favorites**. Use the star next to the soundboard dropdown to favorite a board.
 
-For local soundboard audio to reach a voice chat app, your Linux audio setup needs to route the `voicemod` sink to the `voicemod_mic` source. Select `voicemod_mic` as the microphone in the chat app, and keep your speakers or headphones selected as the default Linux output for monitoring.
+#### Route local clips
+
+1. Open **Settings → Audio**. Set **Send clips to** to the playback device that feeds your virtual microphone. The default uses the `voicemod` output when it is available. Choose **Listening output only** to hear clips without sending a separate copy to chat.
+2. In your chat app, select the matching virtual microphone. If the Voicemod setup uses `voicemod` for playback and `voicemod_mic` for recording, select `voicemod_mic` as the microphone.
+3. Set **Listen on** to your speakers or headphones, or leave it on **System default**. The clip editor uses the listening output for previews. VoiceControl remembers both output choices.
 
 ### Capture and edit clips
 

@@ -1,4 +1,6 @@
+from collections import Counter
 import json
+from pathlib import Path
 import shutil
 
 import gi
@@ -12,6 +14,7 @@ from gi.repository import Adw, Gio, GLib, Gtk
 NORMAL_VOLUME = 65536
 MAX_VOLUME_PERCENT = 200
 MONITOR_STREAM_NAME = "Voicemod-Monitoring"
+DEFAULT_RECEIVER = "voicemod"
 
 
 def run_pactl(binary, arguments, callback):
@@ -31,6 +34,81 @@ def run_pactl(binary, arguments, callback):
             callback(output if process.get_successful() else None)
 
     process.communicate_utf8_async(None, None, finished)
+
+
+def pactl_records(output):
+    try:
+        records = json.loads(output) if output is not None else None
+    except ValueError:
+        return None
+    if isinstance(records, list):
+        return [record for record in records if isinstance(record, dict)]
+    return None
+
+
+class ClipRouting:
+    def __init__(self):
+        self.path = Path(GLib.get_user_config_dir()) / "voicecontrol" / "clip-routing.json"
+        self.outputs = {"receiver": DEFAULT_RECEIVER, "monitor": None}
+        try:
+            saved = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if isinstance(saved, dict):
+            for kind, default in self.outputs.items():
+                name = saved.get(kind, default)
+                if name is None or (isinstance(name, str) and name and not name.startswith("@")):
+                    self.outputs[kind] = name
+
+    def save_output(self, kind, name):
+        outputs = {**self.outputs, kind: name}
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        file = Gio.File.new_for_path(str(self.path))
+        data = (json.dumps(outputs, indent=2) + "\n").encode("utf-8")
+        file.replace_contents(data, None, False, Gio.FileCreateFlags.PRIVATE, None)
+        self.outputs = outputs
+
+
+class ClipOutputRow(Adw.ComboRow):
+    def __init__(self, title, subtitle, routing, kind, defaults, notify):
+        super().__init__(title=title, subtitle=subtitle, use_markup=False)
+        self.routing = routing
+        self.kind = kind
+        self.defaults = defaults
+        self.notify_user = notify
+        self.names = []
+        self.options = {}
+        self.selected_handler = self.connect("notify::selected", self.output_changed)
+        self.set_outputs({})
+
+    def set_outputs(self, available):
+        options = dict(self.defaults)
+        for name, label in available.items():
+            options.setdefault(name, label)
+        selected = self.routing.outputs[self.kind]
+        if selected not in options:
+            options[selected] = f"{selected} (unavailable)"
+        with self.handler_block(self.selected_handler):
+            if list(options.items()) != list(self.options.items()):
+                self.options = options
+                self.names = list(options)
+                self.set_model(Gtk.StringList.new(list(options.values())))
+            self.set_selected(self.names.index(selected))
+
+    def output_changed(self, _row, _property):
+        index = self.get_selected()
+        if index >= len(self.names):
+            return
+        name = self.names[index]
+        previous = self.routing.outputs[self.kind]
+        if name == previous:
+            return
+        try:
+            self.routing.save_output(self.kind, name)
+        except (OSError, GLib.Error):
+            with self.handler_block(self.selected_handler):
+                self.set_selected(self.names.index(previous))
+            self.notify_user("Could not save the clip output.")
 
 
 class AudioLevel(Adw.ActionRow):
@@ -71,11 +149,8 @@ class AudioLevel(Adw.ActionRow):
         self.busy = False
         if self.closed or self.debounce is not None:
             return
-        try:
-            devices = json.loads(output) if output is not None else None
-        except ValueError:
-            devices = None
-        if not isinstance(devices, list):
+        devices = pactl_records(output)
+        if devices is None:
             self.show_unavailable("Local audio unavailable")
             return
 
@@ -152,19 +227,33 @@ class AudioLevel(Adw.ActionRow):
 
 
 class AudioLevels(Adw.PreferencesGroup):
-    def __init__(self):
+    def __init__(self, routing, notify):
         super().__init__()
-        binary = shutil.which("pactl")
+        self.binary = shutil.which("pactl")
+        self.receiver_output = ClipOutputRow(
+            "Send clips to", "Choose the playback device that feeds your chat microphone.",
+            routing, "receiver", {DEFAULT_RECEIVER: "Voicemod (default)", None: "Listening output only"},
+            notify,
+        )
+        self.monitor_output = ClipOutputRow(
+            "Listen on", "Choose where you hear local clips and previews.",
+            routing, "monitor", {None: "System default"}, notify,
+        )
+        for row in (self.receiver_output, self.monitor_output):
+            row.set_sensitive(self.binary is not None)
+            self.add(row)
         self.playback = AudioLevel(
-            binary, "For me", "Voicemod monitoring",
+            self.binary, "For me", "Voicemod monitoring",
             "sink-inputs", MONITOR_STREAM_NAME, "set-sink-input-volume",
         )
         self.microphone = AudioLevel(
-            binary, "Mic output", "Voicemod mic fed to other apps",
+            self.binary, "Mic output", "Voicemod mic fed to other apps",
             "sources", "voicemod_mic", "set-source-volume",
         )
         self.add(self.playback)
         self.add(self.microphone)
+        self.loading_outputs = False
+        self.closed = False
         self.poll_timer = None
         self.connect("map", self.on_open)
         self.connect("unmap", self.on_close)
@@ -174,9 +263,30 @@ class AudioLevels(Adw.PreferencesGroup):
         self.poll_timer = GLib.timeout_add_seconds(2, self.refresh)
 
     def refresh(self):
+        if self.binary is not None and not self.loading_outputs:
+            self.loading_outputs = True
+            run_pactl(self.binary, ["--format=json", "list", "sinks"], self.on_outputs)
         self.playback.refresh()
         self.microphone.refresh()
         return GLib.SOURCE_CONTINUE
+
+    def on_outputs(self, output):
+        self.loading_outputs = False
+        sinks = pactl_records(output)
+        if self.closed or sinks is None:
+            return
+        available = {
+            sink["name"]: sink.get("description") or sink["name"]
+            for sink in sinks if isinstance(sink.get("name"), str) and sink["name"]
+        }
+        descriptions = Counter(available.values())
+        available = {
+            name: f"{label} ({name})" if descriptions[label] > 1 else label
+            for name, label in available.items()
+        }
+        available = dict(sorted(available.items(), key=lambda item: item[1].casefold()))
+        self.receiver_output.set_outputs(available)
+        self.monitor_output.set_outputs(available)
 
     def on_close(self, _group):
         if self.poll_timer is not None:
@@ -184,6 +294,7 @@ class AudioLevels(Adw.PreferencesGroup):
             self.poll_timer = None
 
     def stop(self):
+        self.closed = True
         self.on_close(self)
         self.playback.stop()
         self.microphone.stop()
