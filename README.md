@@ -66,4 +66,4 @@ For local soundboard audio to reach a voice chat app, your Linux audio setup nee
 You can also save a clip from the project folder with `python3 main.py --clip` while VoiceControl is running and buffering audio.
 
 ### Support me
-If this mini project helped you, you can star the repo or buy me a coffee at ko-fi.com/fatal152
+If this mini project helped you, you can star the repo or [buy me a coffee](https://ko-fi.com/fatal152)
