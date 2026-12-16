@@ -1,6 +1,6 @@
 # VoiceControl
 
-VoiceControl is a Linux desktop app for controlling Voicemod, playing soundboard clips, and saving the last few seconds of audio from your speakers or headphones. Local playlists and clip recording work without a Voicemod connection.
+VoiceControl is a Linux desktop app with the aim of controlling Voicemod, playing soundboard clips, and saving the last few seconds of audio from your speakers or headphones. Local playlists and clip recording work without a Voicemod connection.
 
 [![Voices tab with the Voicemod voice catalog and voice settings sidebar](Images/image_of_vc.png)](Images/image_of_vc.png)
 
@@ -54,8 +54,6 @@ python3 main.py
 3. Enter your **Control API key** and click **Connect**. The status reads **Connected to Voicemod** once the connection is ready.
 
 VoiceControl remembers the WebSocket URL and API key you use to connect and reuses them when you launch the app. It saves the key with owner-only permissions (`0600`) in `~/.config/voicecontrol/api-key` by default. If you set `XDG_CONFIG_HOME`, VoiceControl uses that directory instead of `~/.config`.
-
-If your source checkout has a `Secret.env` with an `API_KEY = "..."` assignment, launch VoiceControl from source once to import it. The AppImage can then reuse the saved key, and you can remove `Secret.env` once the new key file exists.
 
 ## How to use
 
