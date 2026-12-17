@@ -1,8 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=VoiceControl
-Comment=Linux controller for Voicemod
-Exec=AppRun
-Icon=voicecontrol
-Terminal=false
-Categories=AudioVideo;Audio;
